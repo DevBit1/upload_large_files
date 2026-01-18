@@ -1,0 +1,61 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Service to generate S3 presigned URLs for file uploads.
+
+Globals:
+  Function:
+    Environment:
+      Variables:
+        AWS_REGION_OP: !Ref "AWS::Region"
+    Runtime: nodejs24.x
+    EphemeralStorage:
+      Size: 1024
+    CodeUri: .
+
+Parameters:
+  BucketName:
+    Type: String
+    Description: "The name of the S3 bucket for file uploads."
+
+Resources:
+    UploadGateway:
+      Type: AWS::Serverless::Api
+      Properties:
+        Name: uploadFile-SKR
+        StageName: dev
+        MethodSettings:
+          - LoggingLevel: INFO
+            DataTraceEnabled: true
+            HttpMethod: "*"
+            ResourcePath: "/*"
+            
+    GetPresignedUrlFunction:
+      Type: AWS::Serverless::Function
+      Properties:
+          FunctionName: GetPresignedUrl-SKR
+          Handler: getPresignedUrl.handler
+          Timeout: 30
+          Environment:
+            Variables:
+              BUCKET_NAME: !Ref BucketName
+          Policies:
+            - S3WritePolicy:
+                BucketName: !Ref BucketName
+          Events:
+            RequestApi:
+              Type: Api
+              Properties:
+                Path: /signedUrl
+                Method: post
+                RestApiId: !Ref UploadGateway
+      Metadata:
+        BuildMethod: esbuild
+        BuildProperties:
+          Format: cjs
+          Minify: false
+          Target: node18
+          EntryPoints:
+            - src/functions/getPresignedUrl.ts
+          External:
+            - "@aws-sdk/client-s3"
+            - "aws-lambda"
