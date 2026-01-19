@@ -4,15 +4,30 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "jest --coverage",
+    "sam:build": "sam build --config-env dev --config-file sam_config.yaml",
+    "sam:deploy": "sam deploy --config-env dev --config-file sam_config.yaml",
+    "sam:sync": "sam sync --config-env dev --config-file sam_config.yaml"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "devDependencies": {
+    "@jest/globals": "^30.2.0",
     "@types/aws-lambda": "^8.10.159",
+    "@types/jest": "^30.0.0",
     "@types/node": "^25.0.9",
+    "aws-sdk-client-mock": "^4.1.0",
+    "jest": "^30.2.0",
+    "ts-jest": "^29.4.6",
+    "ts-node": "^10.9.2",
     "tsx": "^4.21.0"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.971.0",
+    "@aws-sdk/s3-presigned-post": "^3.971.0",
+    "@aws-sdk/s3-request-presigner": "^3.971.0",
+    "esbuild": "^0.27.2"
   }
 }
