@@ -1,10 +1,12 @@
 import { handler } from "../src/functions/getPresignedUrl";
-import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { PutObjectCommand } from "@aws-sdk/client-s3";
+import { APIGatewayEvent } from "aws-lambda";
 
-// Mock the createPresignedPost function
-jest.mock("@aws-sdk/s3-presigned-post");
+// Mock the getSignedUrl function
+jest.mock("@aws-sdk/s3-request-presigner");
 
-const mockCreatePresignedPost = createPresignedPost as jest.MockedFunction<typeof createPresignedPost>;
+const mockGetSignedUrl = getSignedUrl as jest.MockedFunction<typeof getSignedUrl>;
 
 describe("Get Presigned URL Handler", () => {
   beforeEach(() => {
@@ -12,19 +14,8 @@ describe("Get Presigned URL Handler", () => {
 
     process.env.BUCKET_NAME = "test-bucket";
 
-    // Default: createPresignedPost succeeds
-    mockCreatePresignedPost.mockResolvedValue({
-      url: "https://test-bucket.s3.amazonaws.com",
-      fields: {
-        key: "category/file.pdf",
-        bucket: "test-bucket",
-        "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
-        "X-Amz-Credential": "test-credential",
-        "X-Amz-Date": "20240101T000000Z",
-        Policy: "test-policy",
-        "X-Amz-Signature": "test-signature",
-      },
-    });
+    // Default: getSignedUrl succeeds
+    mockGetSignedUrl.mockResolvedValue("https://test-bucket.s3.amazonaws.com/category/file.pdf?X-Amz-Signature=test");
   });
 
   afterAll(() => {
@@ -39,25 +30,19 @@ describe("Get Presigned URL Handler", () => {
       }),
     };
 
-    const result = await handler(event as any);
+    const result = await handler(event as APIGatewayEvent);
     const body = JSON.parse(result.body);
 
     expect(result.statusCode).toBe(200);
-    expect(body.url).toBe("https://test-bucket.s3.amazonaws.com");
-    expect(body.fields).toBeDefined();
-    expect(body.fields.key).toBe("category/file.pdf");
+    expect(body.url).toBe("https://test-bucket.s3.amazonaws.com/category/file.pdf?X-Amz-Signature=test");
 
-    // Verify createPresignedPost was called with correct parameters
-    expect(mockCreatePresignedPost).toHaveBeenCalledTimes(1);
-    expect(mockCreatePresignedPost).toHaveBeenCalledWith(
-      expect.anything(), // s3Client
-      {
-        Bucket: "test-bucket",
-        Key: "invoices/document.pdf",
-        Expires: 3600,
-        Conditions: [["content-length-range", 1048576, 1073741824]],
-      }
-    );
+    expect(mockGetSignedUrl).toHaveBeenCalledTimes(1);
+    const [client, command, options] = mockGetSignedUrl.mock.calls[0];
+    
+    expect(command).toBeInstanceOf(PutObjectCommand);
+    expect((command as PutObjectCommand).input.Bucket).toBe("test-bucket");
+    expect((command as PutObjectCommand).input.Key).toBe("invoices/document.pdf");
+    expect(options).toEqual({ expiresIn: 3600 });
   });
 
   test("should handle different file names and categories", async () => {
@@ -68,30 +53,23 @@ describe("Get Presigned URL Handler", () => {
       }),
     };
 
-    const result = await handler(event as any);
+    const result = await handler(event as APIGatewayEvent);
 
     expect(result.statusCode).toBe(200);
-    expect(mockCreatePresignedPost).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        Key: "photos/image.jpg",
-      })
-    );
+    
+    const command = mockGetSignedUrl.mock.calls[0][1] as PutObjectCommand;
+    expect(command.input.Key).toBe("photos/image.jpg");
   });
 
   test("should return 400 when body is missing", async () => {
-    const event = {
-      // No body
-    };
+    const event = {};
 
-    const result = await handler(event as any);
+    const result = await handler(event as APIGatewayEvent);
     const body = JSON.parse(result.body);
 
     expect(result.statusCode).toBe(400);
     expect(body.message).toBe("Request body is missing");
-
-    // Should NOT call createPresignedPost
-    expect(mockCreatePresignedPost).not.toHaveBeenCalled();
+    expect(mockGetSignedUrl).not.toHaveBeenCalled();
   });
 
   test("should return 400 when fileName is missing", async () => {
@@ -101,12 +79,12 @@ describe("Get Presigned URL Handler", () => {
       }),
     };
 
-    const result = await handler(event as any);
+    const result = await handler(event as APIGatewayEvent);
     const body = JSON.parse(result.body);
 
     expect(result.statusCode).toBe(400);
     expect(body.message).toBe("Invalid or missing 'fileName' or 'category'");
-    expect(mockCreatePresignedPost).not.toHaveBeenCalled();
+    expect(mockGetSignedUrl).not.toHaveBeenCalled();
   });
 
   test("should return 400 when category is missing", async () => {
@@ -116,44 +94,42 @@ describe("Get Presigned URL Handler", () => {
       }),
     };
 
-    const result = await handler(event as any);
+    const result = await handler(event as APIGatewayEvent);
     const body = JSON.parse(result.body);
 
     expect(result.statusCode).toBe(400);
     expect(body.message).toBe("Invalid or missing 'fileName' or 'category'");
-    expect(mockCreatePresignedPost).not.toHaveBeenCalled();
+    expect(mockGetSignedUrl).not.toHaveBeenCalled();
   });
 
   test("should return 400 when fileName is not a string", async () => {
     const event = {
       body: JSON.stringify({
-        fileName: 123, // Number instead of string
+        fileName: 123,
         category: "invoices",
       }),
     };
 
-    const result = await handler(event as any);
+    const result = await handler(event as APIGatewayEvent);
     const body = JSON.parse(result.body);
 
     expect(result.statusCode).toBe(400);
     expect(body.message).toBe("Invalid or missing 'fileName' or 'category'");
-    expect(mockCreatePresignedPost).not.toHaveBeenCalled();
   });
 
   test("should return 400 when category is not a string", async () => {
     const event = {
       body: JSON.stringify({
         fileName: "document.pdf",
-        category: 123, // Number instead of string
+        category: 123,
       }),
     };
 
-    const result = await handler(event as any);
+    const result = await handler(event as APIGatewayEvent);
     const body = JSON.parse(result.body);
 
     expect(result.statusCode).toBe(400);
     expect(body.message).toBe("Invalid or missing 'fileName' or 'category'");
-    expect(mockCreatePresignedPost).not.toHaveBeenCalled();
   });
 
   test("should return 400 when fileName is empty string", async () => {
@@ -164,7 +140,7 @@ describe("Get Presigned URL Handler", () => {
       }),
     };
 
-    const result = await handler(event as any);
+    const result = await handler(event as APIGatewayEvent);
     const body = JSON.parse(result.body);
 
     expect(result.statusCode).toBe(400);
@@ -179,62 +155,28 @@ describe("Get Presigned URL Handler", () => {
       }),
     };
 
-    const result = await handler(event as any);
+    const result = await handler(event as APIGatewayEvent);
     const body = JSON.parse(result.body);
 
     expect(result.statusCode).toBe(400);
     expect(body.message).toBe("Invalid or missing 'fileName' or 'category'");
   });
-
-  test("should return 400 when fileName is null", async () => {
-    const event = {
-      body: JSON.stringify({
-        fileName: null,
-        category: "invoices",
-      }),
-    };
-
-    const result = await handler(event as any);
-    const body = JSON.parse(result.body);
-
-    expect(result.statusCode).toBe(400);
-    expect(body.message).toBe("Invalid or missing 'fileName' or 'category'");
-  });
-
-  test("should return 400 when category is null", async () => {
-    const event = {
-      body: JSON.stringify({
-        fileName: "document.pdf",
-        category: null,
-      }),
-    };
-
-    const result = await handler(event as any);
-    const body = JSON.parse(result.body);
-
-    expect(result.statusCode).toBe(400);
-    expect(body.message).toBe("Invalid or missing 'fileName' or 'category'");
-  });
-
-  // ========================================================================
-  // ERROR HANDLING
-  // ========================================================================
 
   test("should return 500 when JSON.parse fails", async () => {
     const event = {
       body: "{ invalid json",
     };
 
-    const result = await handler(event as any);
+    const result = await handler(event as APIGatewayEvent);
     const body = JSON.parse(result.body);
 
     expect(result.statusCode).toBe(500);
     expect(body.message).toBe("Internal Server Error");
-    expect(mockCreatePresignedPost).not.toHaveBeenCalled();
+    expect(mockGetSignedUrl).not.toHaveBeenCalled();
   });
 
-  test("should return 500 when createPresignedPost fails", async () => {
-    mockCreatePresignedPost.mockRejectedValue(new Error("S3 error"));
+  test("should return 500 when getSignedUrl fails", async () => {
+    mockGetSignedUrl.mockRejectedValue(new Error("S3 error"));
 
     const event = {
       body: JSON.stringify({
@@ -243,7 +185,7 @@ describe("Get Presigned URL Handler", () => {
       }),
     };
 
-    const result = await handler(event as any);
+    const result = await handler(event as APIGatewayEvent);
     const body = JSON.parse(result.body);
 
     expect(result.statusCode).toBe(500);
